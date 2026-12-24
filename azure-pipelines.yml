@@ -94,16 +94,13 @@ stages:
               fi
               npm install -g tfx-cli@0.22.6
               VSIX=$(ls "$(Pipeline.Workspace)/extension"/*.vsix | head -n 1)
-              echo "Publishing privately: $VSIX → org ${DevOpsOrganization}"
-              # Marketplace validation can take longer than tfx's wait window; the
-              # upload/share already succeeded. Do not fail the job on that wait.
-              tfx extension publish \
+              echo "Private publish stage for: $VSIX (share-with requested: ${DevOpsOrganization})"
+              # Skips when the version is already on the Marketplace. Shares only
+              # when the packaged manifest is not public (see scripts/marketplace-publish).
+              node scripts/marketplace-publish/cli.js \
                 --vsix "$VSIX" \
-                --share-with "${DevOpsOrganization}" \
-                --no-wait-validation \
-                --token "${AzureDevOpsMarketplacePAT}"
-              echo "Published. Validation continues asynchronously on the Marketplace."
-            displayName: 'tfx extension publish --share-with'
+                --share-with "${DevOpsOrganization}"
+            displayName: 'marketplace-publish (private / conditional share)'
             env:
               AzureDevOpsMarketplacePAT: $(AzureDevOpsMarketplacePAT)
               DevOpsOrganization: $(DevOpsOrganization)
@@ -132,12 +129,9 @@ stages:
               fi
               npm install -g tfx-cli@0.22.6
               VSIX=$(ls "$(Pipeline.Workspace)/extension"/*.vsix | head -n 1)
-              echo "Publishing publicly: $VSIX"
-              tfx extension publish \
-                --vsix "$VSIX" \
-                --no-wait-validation \
-                --token "${AzureDevOpsMarketplacePAT}"
-              echo "Published. Validation continues asynchronously on the Marketplace."
-            displayName: 'tfx extension publish (public)'
+              echo "Public publish stage for: $VSIX"
+              # Skips when the version is already on the Marketplace (no upload).
+              node scripts/marketplace-publish/cli.js --vsix "$VSIX"
+            displayName: 'marketplace-publish (public)'
             env:
               AzureDevOpsMarketplacePAT: $(AzureDevOpsMarketplacePAT)
