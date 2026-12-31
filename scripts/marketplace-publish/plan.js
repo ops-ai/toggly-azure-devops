@@ -3,7 +3,26 @@
 const { compareVersions } = require('./semver');
 
 /**
- * Decide whether to skip, publish, or fail before calling tfx.
+ * Org sharing applies only to private packages. Public listings are visible to
+ * everyone; passing --share-with on a public manifest is what made the private
+ * pipeline stage fail after a successful upload (OPS-2291).
+ *
+ * @param {boolean} isPublic
+ * @param {string|null|undefined} shareWith
+ * @returns {string|null}
+ */
+function effectiveShareWith(isPublic, shareWith) {
+  if (isPublic) {
+    return null;
+  }
+  if (!shareWith || !String(shareWith).trim()) {
+    return null;
+  }
+  return String(shareWith).trim();
+}
+
+/**
+ * Decide whether to skip, share-only, publish, or fail before calling tfx.
  *
  * @param {{
  *   localVersion: string,
@@ -12,7 +31,7 @@ const { compareVersions } = require('./semver');
  *   shareWith?: string|null,
  * }} input
  * @returns {{
- *   action: 'skip'|'publish'|'fail',
+ *   action: 'skip'|'share-only'|'publish'|'fail',
  *   shareWith: string|null,
  *   message: string,
  * }}
@@ -34,7 +53,21 @@ function planPublish(input) {
   }
 
   const published = Array.isArray(publishedVersions) ? publishedVersions : [];
+  const shareTarget = effectiveShareWith(isPublic, shareWith);
+
   if (published.includes(localVersion)) {
+    // Version is already uploaded. Still share when the package is private and
+    // a share target was requested — a prior run may have uploaded successfully
+    // and then failed on --share-with (the Oct 4 private-stage pattern).
+    if (shareTarget) {
+      return {
+        action: 'share-only',
+        shareWith: shareTarget,
+        message:
+          `Version ${localVersion} is already on the Marketplace. ` +
+          `Skipping upload; sharing with ${shareTarget}.`,
+      };
+    }
     return {
       action: 'skip',
       shareWith: null,
@@ -59,17 +92,9 @@ function planPublish(input) {
     }
   }
 
-  // Public extensions are listed for everyone; org sharing is for private
-  // packages only. Passing --share-with on a public manifest is what made the
-  // private pipeline stage fail after a successful upload (OPS-2291).
-  const effectiveShare =
-    !isPublic && shareWith && String(shareWith).trim()
-      ? String(shareWith).trim()
-      : null;
-
   let message = `Publishing version ${localVersion}`;
-  if (effectiveShare) {
-    message += ` and sharing with ${effectiveShare}`;
+  if (shareTarget) {
+    message += ` and sharing with ${shareTarget}`;
   } else if (isPublic && shareWith) {
     message +=
       ` (manifest is public; not sharing with ${String(shareWith).trim()})`;
@@ -77,11 +102,12 @@ function planPublish(input) {
 
   return {
     action: 'publish',
-    shareWith: effectiveShare,
+    shareWith: shareTarget,
     message,
   };
 }
 
 module.exports = {
   planPublish,
+  effectiveShareWith,
 };

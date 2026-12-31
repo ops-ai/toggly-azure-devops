@@ -15,7 +15,7 @@ describe('compareVersions', () => {
 });
 
 describe('planPublish', () => {
-  it('skips when the local version is already published', () => {
+  it('skips when the local version is already published (public)', () => {
     const plan = planPublish({
       localVersion: '2.1.8',
       isPublic: true,
@@ -25,6 +25,18 @@ describe('planPublish', () => {
     expect(plan.action).toBe('skip');
     expect(plan.shareWith).toBeNull();
     expect(plan.message).toMatch(/already on the Marketplace/i);
+  });
+
+  it('share-only when a private version is already published', () => {
+    const plan = planPublish({
+      localVersion: '2.1.8',
+      isPublic: false,
+      publishedVersions: ['2.1.8', '2.1.6'],
+      shareWith: 'opsai',
+    });
+    expect(plan.action).toBe('share-only');
+    expect(plan.shareWith).toBe('opsai');
+    expect(plan.message).toMatch(/Skipping upload; sharing with opsai/);
   });
 
   it('publishes a new higher version', () => {
@@ -144,6 +156,7 @@ describe('publishOrSkip', () => {
         latestVersion: null,
       })),
       tfxPublish: jest.fn(async () => ({})),
+      tfxShare: jest.fn(async () => ({})),
       log: (msg) => logs.push(msg),
       logs,
       ...overrides,
@@ -168,7 +181,7 @@ describe('publishOrSkip', () => {
     });
   });
 
-  it('skips without uploading when the version is already published', async () => {
+  it('skips without uploading when a public version is already published', async () => {
     const deps = makeDeps({
       marketplaceLookup: jest.fn(async () => ({
         versions: ['2.1.8'],
@@ -179,7 +192,49 @@ describe('publishOrSkip', () => {
     const result = await publishOrSkip(deps);
     expect(result).toEqual({ status: 'skipped', reason: 'already-published' });
     expect(deps.tfxPublish).not.toHaveBeenCalled();
+    expect(deps.tfxShare).not.toHaveBeenCalled();
     expect(deps.logs.join('\n')).toMatch(/Skipping publish/);
+  });
+
+  it('shares without uploading when a private version is already published', async () => {
+    const deps = makeDeps({
+      shareWith: 'opsai',
+      readMetadata: jest.fn(() => ({ ...baseMeta, isPublic: false })),
+      marketplaceLookup: jest.fn(async () => ({
+        versions: ['2.1.8'],
+        latestVersion: '2.1.8',
+      })),
+    });
+
+    const result = await publishOrSkip(deps);
+    expect(result).toEqual({
+      status: 'shared',
+      reason: 'already-published-shared',
+    });
+    expect(deps.tfxPublish).not.toHaveBeenCalled();
+    expect(deps.tfxShare).toHaveBeenCalledWith({
+      publisher: 'toggly',
+      extensionId: 'toggly-feature-flags',
+      shareWith: 'opsai',
+      token: 'fake-pat',
+    });
+  });
+
+  it('fails when share-only retry of a private extension fails', async () => {
+    const deps = makeDeps({
+      shareWith: 'opsai',
+      readMetadata: jest.fn(() => ({ ...baseMeta, isPublic: false })),
+      marketplaceLookup: jest.fn(async () => ({
+        versions: ['2.1.8'],
+        latestVersion: '2.1.8',
+      })),
+      tfxShare: jest.fn(async () => {
+        throw new Error('tfx extension share exited with code 255: share denied');
+      }),
+    });
+
+    await expect(publishOrSkip(deps)).rejects.toThrow(/share denied/);
+    expect(deps.tfxPublish).not.toHaveBeenCalled();
   });
 
   it('treats a version-must-increase race as skipped after confirming the version is live', async () => {
@@ -208,7 +263,46 @@ describe('publishOrSkip', () => {
       reason: 'race-already-published',
     });
     expect(deps.marketplaceLookup).toHaveBeenCalledTimes(2);
+    expect(deps.tfxShare).not.toHaveBeenCalled();
     expect(deps.logs.join('\n')).toMatch(/concurrent pipeline/i);
+  });
+
+  it('after a publish race on a private extension, still attempts share', async () => {
+    let lookups = 0;
+    const deps = makeDeps({
+      shareWith: 'opsai',
+      readMetadata: jest.fn(() => ({
+        ...baseMeta,
+        version: '2.1.9',
+        isPublic: false,
+      })),
+      marketplaceLookup: jest.fn(async () => {
+        lookups += 1;
+        if (lookups === 1) {
+          return { versions: ['2.1.8'], latestVersion: '2.1.8' };
+        }
+        return { versions: ['2.1.9', '2.1.8'], latestVersion: '2.1.9' };
+      }),
+      tfxPublish: jest.fn(async () => {
+        const err = new Error(
+          'Version number must increase each time an extension is published'
+        );
+        err.isVersionMustIncrease = true;
+        throw err;
+      }),
+    });
+
+    const result = await publishOrSkip(deps);
+    expect(result).toEqual({
+      status: 'shared',
+      reason: 'race-already-published-shared',
+    });
+    expect(deps.tfxShare).toHaveBeenCalledWith({
+      publisher: 'toggly',
+      extensionId: 'toggly-feature-flags',
+      shareWith: 'opsai',
+      token: 'fake-pat',
+    });
   });
 
   it('fails when Marketplace lookup fails (does not treat as already published)', async () => {

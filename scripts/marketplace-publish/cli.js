@@ -13,7 +13,7 @@
 
 const { readExtensionMetadata } = require('./vsix-meta');
 const { lookupPublishedVersions } = require('./marketplace');
-const { tfxPublish } = require('./tfx');
+const { tfxPublish, tfxShare } = require('./tfx');
 const { publishOrSkip } = require('./publish');
 
 function parseArgs(argv) {
@@ -65,6 +65,7 @@ async function main() {
     readMetadata: readExtensionMetadata,
     marketplaceLookup: lookupPublishedVersions,
     tfxPublish,
+    tfxShare,
     log: (msg) => console.log(msg),
   });
 

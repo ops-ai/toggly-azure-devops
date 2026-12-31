@@ -40,6 +40,54 @@ function tfxPublish(options) {
     args.push('--share-with', shareWith);
   }
 
+  return runTfx(tfxBin, args, spawnImpl, 'tfx extension publish');
+}
+
+/**
+ * Run `tfx extension share` for an already-published private extension.
+ * Never call this with a real Marketplace token from tests.
+ *
+ * @param {{
+ *   publisher: string,
+ *   extensionId: string,
+ *   shareWith: string,
+ *   token: string,
+ *   tfxBin?: string,
+ *   spawnImpl?: typeof spawn,
+ * }} options
+ * @returns {Promise<{ stdout: string, stderr: string }>}
+ */
+function tfxShare(options) {
+  const {
+    publisher,
+    extensionId,
+    shareWith,
+    token,
+    tfxBin = 'tfx',
+    spawnImpl = spawn,
+  } = options;
+
+  if (!shareWith) {
+    return Promise.reject(new Error('tfxShare requires shareWith'));
+  }
+
+  const args = [
+    'extension',
+    'share',
+    '--publisher',
+    publisher,
+    '--extension-id',
+    extensionId,
+    '--share-with',
+    shareWith,
+    '--token',
+    token,
+  ];
+
+  return runTfx(tfxBin, args, spawnImpl, 'tfx extension share');
+}
+
+function runTfx(tfxBin, args, spawnImpl, label) {
   return new Promise((resolve, reject) => {
     const child = spawnImpl(tfxBin, args, {
       env: { ...process.env },
@@ -72,7 +120,7 @@ function tfxPublish(options) {
       }
       const combined = `${stdout}\n${stderr}`;
       const err = new Error(
-        `tfx extension publish exited with code ${code}: ${combined.trim()}`
+        `${label} exited with code ${code}: ${combined.trim()}`
       );
       err.exitCode = code;
       err.stdout = stdout;
@@ -97,5 +145,6 @@ function isVersionMustIncreaseError(err) {
 module.exports = {
   VERSION_MUST_INCREASE_RE,
   tfxPublish,
+  tfxShare,
   isVersionMustIncreaseError,
 };
