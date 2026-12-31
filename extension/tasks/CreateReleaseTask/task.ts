@@ -1,4 +1,5 @@
 import * as tl from 'azure-pipelines-task-lib/task';
+import { getInput } from '../common/task-inputs';
 import { getTogglyConfig, validateServiceConnection } from '../common/service-connection';
 import { TogglyApiClient } from '../common/toggly-api';
 import { CreateReleaseRequest, FeatureChangeRequest } from '../common/types';
@@ -9,14 +10,11 @@ async function run(): Promise<void> {
     logSection('Toggly - Create Release');
 
     // Get inputs
-    const connectedService = tl.getInput('connectedService', true)!;
-    const applicationId = tl.getInput('applicationId', true)!;
-    const releaseName = tl.getInput('releaseName', true)!;
-    const releaseNotes = tl.getInput('releaseNotes', false);
-    const featureChangesJson = tl.getInput('featureChanges', false);
-
-    console.log(`Application ID: ${applicationId}`);
-    console.log(`Release Name: ${releaseName}`);
+    const connectedService = getInput('connectedService', true);
+    const applicationId = getInput('applicationId', true);
+    const releaseName = getInput('releaseName', true);
+    const releaseNotes = getInput('releaseNotes', false);
+    const featureChangesJson = getInput('featureChanges', false);
 
     // Get Toggly configuration from service connection
     const config = getTogglyConfig(connectedService);
@@ -48,22 +46,12 @@ async function run(): Promise<void> {
 
     console.log('');
     console.log('✓ Release created successfully!');
-    console.log(`  Release ID: ${release.id}`);
-    console.log(`  Name: ${release.name}`);
-    console.log(`  Status: ${release.status}`);
-
-    if (release.releaseNotes) {
-      console.log(`  Release Notes: ${release.releaseNotes.substring(0, 100)}...`);
-    }
 
     // Set output variables
     setPipelineVariable('Toggly.ReleaseId', release.id);
-    
+
     const releaseUrl = getTogglyReleaseUrl(release.id, config.baseUrl);
     setPipelineVariable('Toggly.ReleaseUrl', releaseUrl);
-
-    console.log('');
-    console.log(`View release: ${releaseUrl}`);
 
     tl.setResult(tl.TaskResult.Succeeded, 'Release created successfully');
   } catch (error) {

@@ -13,8 +13,8 @@
   "author": "Toggly",
   "version": {
     "Major": 1,
-    "Minor": 0,
-    "Patch": 1
+    "Minor": 1,
+    "Patch": 0
   },
   "instanceNameFormat": "Toggly CLI $(version)",
   "inputs": [
@@ -23,7 +23,7 @@
       "type": "string",
       "label": "CLI version",
       "required": true,
-      "helpMarkDown": "Pinned CLI release without the `cli-v` prefix, for example `0.2.1`. Must be MAJOR.MINOR.PATCH. Do not use `latest`."
+      "helpMarkDown": "Pinned CLI release without the `cli-v` prefix, for example `0.6.0` once published. Verify pending approval support before using environment writes. Must be MAJOR.MINOR.PATCH. Do not use `latest`."
     },
     {
       "name": "args",

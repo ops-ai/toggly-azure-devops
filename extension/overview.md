@@ -50,7 +50,21 @@ Activate and rollback **require** `environment` (sent as the API query parameter
 | `TogglyActivateRelease@1` | Activate a release (optional gate wait) |
 | `TogglyRollbackRelease@1` | Roll back a release |
 
-Default API base: `https://app.toggly.io/api` (calls use `api/v2`).
+The default management endpoint is `https://app.toggly.io/api/v2`. Typed tasks
+preserve explicit API versions. Configure the final URL because redirects fail.
+
+### Approval and retries
+
+A pending change (HTTP 202 or 200) fails the task and displays the change ID.
+Keep dependent steps conditional on success. Verify the reviewed change is live
+before continuing. In legacy workspaces verify live state even after HTTP 200.
+
+Give each environment update a unique YAML step name. For classic releases,
+loops, incomplete runner identities and retries across builds, set
+`idempotencyKey` to a separate hyphenated UUID per logical write. Preserve it on
+identical retries. Otherwise the task derives a stable key from the run, named
+step and target. Reconcile HTTP 409 before starting new work with a new key.
+Only pending changes are deduplicated.
 
 ---
 
@@ -68,6 +82,11 @@ Use when you need a pinned [`toggly-cli`](https://docs.toggly.io/sdks/cli) binar
 | `baseUrl` / `authority` | no | Optional overrides |
 
 Agents need Python 3 (`python3` or `python`) on `PATH`.
+
+For approval-aware environment writes, pin CLI 0.6.0 once published and verified.
+Pass `--idempotency-key` with the same UUID on retries. Pending commands print
+the change ID and exit 3, which fails the task. Updating the extension alone
+leaves older CLI pins in place. The 0.2.1 example below only associates a build.
 
 ```yaml
 - task: TogglyCLI@1

@@ -1,4 +1,5 @@
 import * as tl from 'azure-pipelines-task-lib/task';
+import { endpointAuthority, endpointUrl, getAuthParameter } from './task-inputs';
 import { TogglyConfig } from './types';
 
 /**
@@ -8,29 +9,26 @@ import { TogglyConfig } from './types';
  * (parameters username / password). Optional Authority is an endpoint data field.
  */
 export function getTogglyConfig(serviceConnectionName: string): TogglyConfig {
-  const endpointUrl = tl.getEndpointUrl(serviceConnectionName, false);
-
-  // Prefer authorization parameters (Basic scheme stores Client ID/Secret here).
-  const clientId =
-    tl.getEndpointAuthorizationParameter(serviceConnectionName, 'username', true) ||
-    tl.getEndpointAuthorizationParameter(serviceConnectionName, 'clientId', true) ||
-    '';
-  const clientSecret =
-    tl.getEndpointAuthorizationParameter(serviceConnectionName, 'password', true) ||
-    tl.getEndpointAuthorizationParameter(serviceConnectionName, 'clientSecret', true) ||
-    '';
-
-  let authority = 'https://auth.toggly.io';
-  try {
-    authority =
-      tl.getEndpointDataParameter(serviceConnectionName, 'authority', true) ||
-      tl.getEndpointAuthorizationParameter(serviceConnectionName, 'authority', true) ||
-      authority;
-  } catch {
-    // Optional field — keep default when the connection has no data block.
+  if (!serviceConnectionName.trim() || /##|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(serviceConnectionName)) {
+    throw new Error('Invalid service connection identifier.');
   }
 
-  const baseUrl = endpointUrl || 'https://app.toggly.io/api';
+  // The task library logs individual auth parameter values at debug level.
+  // Read the complete endpoint first and retain support for older, parameter-only agents.
+  let parameters: Record<string, string> | undefined;
+  try {
+    parameters = tl.getEndpointAuthorization(serviceConnectionName, true)?.parameters;
+  } catch {
+    throw new Error('Invalid service connection authorization.');
+  }
+  const auth = (name: string) => parameters
+    ? parameters[name] || parameters[name.toLowerCase()]
+    : getAuthParameter(serviceConnectionName, name);
+  const clientId = auth('username') || auth('clientId') || '';
+  const clientSecret = auth('password') || auth('clientSecret') || '';
+
+  const authority = endpointAuthority(serviceConnectionName) || auth('authority') || 'https://auth.toggly.io';
+  const baseUrl = endpointUrl(serviceConnectionName) || 'https://app.toggly.io/api';
 
   if (!clientId || !clientSecret) {
     throw new Error(

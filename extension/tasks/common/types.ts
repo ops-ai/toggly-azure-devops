@@ -15,7 +15,7 @@ export interface OAuth2TokenResponse {
 
 export interface FeatureFilter {
   name: string;
-  parameters: Record<string, any>;
+  parameters?: Record<string, unknown> | null;
 }
 
 export interface FeatureChangeRequest {

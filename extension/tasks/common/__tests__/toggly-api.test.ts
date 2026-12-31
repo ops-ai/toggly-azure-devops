@@ -72,13 +72,14 @@ describe('TogglyApiClient v2 paths', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAxiosPost.mockResolvedValue({
+      status: 200,
       data: {
         access_token: 'token',
         expires_in: 3600,
         token_type: 'Bearer'
       }
     });
-    mockRequest.mockResolvedValue({ data: { id: 'rel-1', name: 'r', status: 'Draft' } });
+    mockRequest.mockResolvedValue({ status: 200, data: { id: 'rel-1', name: 'r', status: 'Draft' } });
   });
 
   function lastRequestUrl(): string {
@@ -92,21 +93,26 @@ describe('TogglyApiClient v2 paths', () => {
     await client.createRelease({ name: 'r', applicationId: 'app' } as any);
     expect(lastRequestUrl()).toBe('/v2/releases');
 
+    mockRequest.mockResolvedValueOnce({ status: 200, data: { releaseId: 'rel-1' } });
     await client.associateBuild({ projectKey: 'app' } as any);
     expect(lastRequestUrl()).toBe('/v2/releases/associate-build');
 
     await client.getReleaseDetails('rel-1');
     expect(lastRequestUrl()).toBe('/v2/releases/rel-1');
 
+    mockRequest.mockResolvedValueOnce({ status: 200, data: { overallStatus: 'passed', gates: [] } });
     await client.getGateStatus('rel-1');
     expect(lastRequestUrl()).toBe('/v2/releases/rel-1/gates/status');
 
+    mockRequest.mockResolvedValueOnce({ status: 200, data: { featureKey: 'f', name: 'F' } });
     await client.createFeature('app-1', { featureKey: 'f' } as any);
     expect(lastRequestUrl()).toBe('/v2/applications/app-1/features');
 
+    mockRequest.mockResolvedValueOnce({ status: 200, data: { featureKey: 'f', name: 'F' } });
     await client.updateFeature('app-1', 'f', { featureName: 'F' } as any);
     expect(lastRequestUrl()).toBe('/v2/applications/app-1/features/f');
 
+    mockRequest.mockResolvedValueOnce({ status: 200, data: [] });
     await client.updateFeatureEnvironment('app-1', 'Production', 'f', []);
     expect(lastRequestUrl()).toBe('/v2/applications/app-1/environments/Production/features/f');
   });
