@@ -56,7 +56,6 @@ export function formatError(error: any): string {
  */
 export function setPipelineVariable(name: string, value: string, isSecret: boolean = false): void {
   tl.setVariable(name, value, isSecret);
-  console.log(`##vso[task.setvariable variable=${name};isSecret=${isSecret}]${value}`);
 }
 
 /**
@@ -74,8 +73,10 @@ export function logSection(title: string): void {
  * Format release URL for Toggly
  */
 export function getTogglyReleaseUrl(releaseId: string, baseUrl: string): string {
-  const webUrl = baseUrl.replace('/api', '');
-  return `${webUrl}/releases/${releaseId}`;
+  const url = new URL(baseUrl);
+  const prefix = url.pathname.replace(/\/api(?:\/v\d+)?\/?$/i, '').replace(/\/$/, '');
+  url.pathname = `${prefix}/releases/${encodeURIComponent(releaseId)}`;
+  return url.href;
 }
 
 /**
@@ -84,8 +85,8 @@ export function getTogglyReleaseUrl(releaseId: string, baseUrl: string): string 
 export function parseJsonSafe<T>(json: string, fieldName: string): T {
   try {
     return JSON.parse(json) as T;
-  } catch (error) {
-    throw new Error(`Failed to parse ${fieldName}: ${formatError(error)}`);
+  } catch {
+    throw new Error(`Failed to parse ${fieldName}.`);
   }
 }
 

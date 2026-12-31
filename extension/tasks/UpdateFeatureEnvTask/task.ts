@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as tl from 'azure-pipelines-task-lib/task';
+import { getInput } from '../common/task-inputs';
 import { isFilterArray, pendingMessage } from '../common/environment-write';
 import { getTogglyConfig, validateServiceConnection } from '../common/service-connection';
 import { TogglyApiClient } from '../common/toggly-api';
@@ -7,13 +8,13 @@ import { FeatureFilter } from '../common/types';
 import { logSection, formatError } from '../common/utils';
 
 function getFilters(): FeatureFilter[] {
-  switch (tl.getInput('action', true)) {
+  switch (getInput('action', true)) {
     case 'enable':
       return [{ name: 'AlwaysOn' }];
     case 'disable':
       return [];
     case 'custom': {
-      const input = tl.getInput('filters', true)!;
+      const input = getInput('filters', true);
       try {
         const parsed: unknown = JSON.parse(input);
         if (isFilterArray(parsed)) return parsed;
@@ -28,7 +29,7 @@ function getFilters(): FeatureFilter[] {
 }
 
 function getWriteKey(target: string[]): string {
-  const explicit = tl.getInput('idempotencyKey', false);
+  const explicit = getInput('idempotencyKey', false);
   if (explicit) return explicit;
 
   // Job IDs, task instance IDs and attempt numbers can change on retries.
@@ -51,10 +52,10 @@ function getWriteKey(target: string[]): string {
 export async function run(): Promise<void> {
   try {
     logSection('Toggly - Update Feature Environment');
-    const connectedService = tl.getInput('connectedService', true)!;
-    const applicationId = tl.getInput('applicationId', true)!;
-    const environment = tl.getInput('environment', true)!;
-    const featureKey = tl.getInput('featureKey', true)!;
+    const connectedService = getInput('connectedService', true);
+    const applicationId = getInput('applicationId', true);
+    const environment = getInput('environment', true);
+    const featureKey = getInput('featureKey', true);
     const config = getTogglyConfig(connectedService);
     validateServiceConnection(config);
     const filters = getFilters();

@@ -36,6 +36,28 @@ export function requireEnvironment(environment: string | undefined | null): stri
   return trimmed;
 }
 
+function normalizeEndpoint(value: string): string {
+  // Validate the original prefix before URL parsing can collapse dot segments.
+  const invalid = new Error('Invalid service connection URL.');
+  if (!/^https?:\/\/[^/]/i.test(value) || /[?#\\\p{Cc}]/u.test(value) ||
+      /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(value)) throw invalid;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) throw invalid;
+  } catch {
+    throw invalid;
+  }
+  return value.replace(/\/+$/, '');
+}
+
+function pathSegment(value: string): string {
+  if (!value.trim() || value.startsWith('/') || /[\\\p{Cc}]/u.test(value) ||
+      value.split('/').some(part => part === '.' || part === '..')) {
+    throw new Error('Invalid management request target.');
+  }
+  return encodeURIComponent(value);
+}
+
 export class TogglyApiClient {
   private httpClient: AxiosInstance;
   private config: TogglyConfig;
@@ -43,9 +65,11 @@ export class TogglyApiClient {
   private tokenExpiry?: number;
 
   constructor(config: TogglyConfig) {
-    this.config = config;
+    this.config = {
+      ...config, baseUrl: normalizeEndpoint(config.baseUrl), authority: normalizeEndpoint(config.authority)
+    };
     this.httpClient = axios.create({
-      baseURL: config.baseUrl,
+      baseURL: this.config.baseUrl,
       timeout: 30000,
       maxRedirects: 0,
       headers: {
@@ -137,8 +161,8 @@ export class TogglyApiClient {
     const { status, body, secrets } = await this.send(method, url, data);
     const pending = readPending(status, body, secrets);
     if (pending) throw new Error(pendingMessage(pending));
-    // The definition update can succeed without permission to read the updated feature.
-    if (method === 'PUT' && expected === 'featureKey' && body === undefined) return body as T;
+    // Definition writes can succeed without permission to read back the result.
+    if (status === 200 && expected === 'featureKey' && body === undefined) return body as T;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalidResponse(status);
     const field = (body as Record<string, unknown>)[expected];
     if (typeof field !== 'string' || !field.trim() || /##|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(field) ||
@@ -152,7 +176,6 @@ export class TogglyApiClient {
    * Create a new release
    */
   async createRelease(request: CreateReleaseRequest): Promise<ReleaseResponse> {
-    tl.debug(`Creating release: ${request.name}`);
     return await this.makeRequest<ReleaseResponse>('POST', '/releases', 'id', request);
   }
 
@@ -160,7 +183,6 @@ export class TogglyApiClient {
    * Associate build with release
    */
   async associateBuild(request: AssociateBuildRequest): Promise<AssociateBuildResponse> {
-    tl.debug(`Associating build with release: ${request.projectKey}`);
     return await this.makeRequest<AssociateBuildResponse>('POST', '/releases/associate-build', 'releaseId', request);
   }
 
@@ -168,18 +190,16 @@ export class TogglyApiClient {
    * Get release details
    */
   async getReleaseDetails(releaseId: string): Promise<ReleaseDetails> {
-    tl.debug(`Getting release details: ${releaseId}`);
-    return await this.makeRequest<ReleaseDetails>('GET', `/releases/${releaseId}`, 'id');
+    return await this.makeRequest<ReleaseDetails>('GET', `/releases/${pathSegment(releaseId)}`, 'id');
   }
 
   /**
    * Create a new feature
    */
-  async createFeature(applicationId: string, feature: FeatureDefinitionCreateModel): Promise<FeatureDefinition> {
-    tl.debug(`Creating feature: ${feature.featureKey}`);
-    return await this.makeRequest<FeatureDefinition>(
+  async createFeature(applicationId: string, feature: FeatureDefinitionCreateModel): Promise<FeatureDefinition | undefined> {
+    return await this.makeRequest<FeatureDefinition | undefined>(
       'POST',
-      `/applications/${applicationId}/features`,
+      `/applications/${pathSegment(applicationId)}/features`,
       'featureKey', feature
     );
   }
@@ -192,10 +212,9 @@ export class TogglyApiClient {
     featureKey: string,
     feature: Partial<FeatureDefinition>
   ): Promise<FeatureDefinition | undefined> {
-    tl.debug(`Updating feature: ${featureKey}`);
     return await this.makeRequest<FeatureDefinition | undefined>(
       'PUT',
-      `/applications/${applicationId}/features/${featureKey}`,
+      `/applications/${pathSegment(applicationId)}/features/${pathSegment(featureKey)}`,
       'featureKey', feature
     );
   }
@@ -215,10 +234,7 @@ export class TogglyApiClient {
       throw new Error('idempotencyKey must be a nonempty hyphenated UUID.');
     }
     if (!isFilterArray(filters)) throw new Error('Expected a JSON array of feature filters.');
-    const [app, env, feature] = [applicationId, environment, featureKey].map(value => {
-      if (!value.trim() || value === '.' || value === '..') throw new Error('Invalid environment write target.');
-      return encodeURIComponent(value);
-    });
+    const [app, env, feature] = [applicationId, environment, featureKey].map(pathSegment);
     const { status, body, secrets } = await this.send(
       'PUT', `/applications/${app}/environments/${env}/features/${feature}`, filters, idempotencyKey
     );
@@ -229,8 +245,7 @@ export class TogglyApiClient {
    * Get gate status for a release
    */
   async getGateStatus(releaseId: string): Promise<GateStatusResponse> {
-    tl.debug(`Getting gate status for release: ${releaseId}`);
-    return await this.makeRequest<GateStatusResponse>('GET', `/releases/${releaseId}/gates/status`, 'overallStatus');
+    return await this.makeRequest<GateStatusResponse>('GET', `/releases/${pathSegment(releaseId)}/gates/status`, 'overallStatus');
   }
 
   /**
@@ -238,10 +253,9 @@ export class TogglyApiClient {
    */
   async activateRelease(releaseId: string, environment: string): Promise<ReleaseDetails> {
     const env = requireEnvironment(environment);
-    tl.debug(`Activating release: ${releaseId} in ${env}`);
     return await this.makeRequest<ReleaseDetails>(
       'POST',
-      `/releases/${releaseId}/activate?environment=${encodeURIComponent(env)}`, 'id'
+      `/releases/${pathSegment(releaseId)}/activate?environment=${encodeURIComponent(env)}`, 'id'
     );
   }
 
@@ -250,10 +264,9 @@ export class TogglyApiClient {
    */
   async rollbackRelease(releaseId: string, environment: string): Promise<ReleaseDetails> {
     const env = requireEnvironment(environment);
-    tl.debug(`Rolling back release: ${releaseId} in ${env}`);
     return await this.makeRequest<ReleaseDetails>(
       'POST',
-      `/releases/${releaseId}/rollback?environment=${encodeURIComponent(env)}`, 'id'
+      `/releases/${pathSegment(releaseId)}/rollback?environment=${encodeURIComponent(env)}`, 'id'
     );
   }
 
@@ -267,10 +280,9 @@ export class TogglyApiClient {
     environment: string,
     metadata?: Record<string, any>
   ): Promise<GateStatusResponse> {
-    tl.debug(`Notifying deployment event: ${eventType} for release ${releaseId}`);
     return await this.makeRequest<GateStatusResponse>(
       'POST',
-      `/releases/${releaseId}/events`, 'overallStatus',
+      `/releases/${pathSegment(releaseId)}/events`, 'overallStatus',
       {
         eventType,
         provider,

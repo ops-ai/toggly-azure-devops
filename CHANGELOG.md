@@ -17,4 +17,6 @@
 ### Fixed
 
 - Environment updates send the filter array directly. Versioned API URLs no longer receive a second version prefix.
-- Errors omit raw server responses. Service connections with a complete authorization record avoid individual credential reads in debug output.
+- Typed tasks preserve the configured URL prefix and encode resource names containing reserved characters such as `#`.
+- Feature creation and definition updates accept an empty HTTP 200 when the caller cannot read the saved definition. The creation task sets `Toggly.FeatureKey` only when the server returns a feature.
+- Errors omit raw server responses. Tasks avoid echoing service credentials, CLI arguments and filter inputs in debug output.

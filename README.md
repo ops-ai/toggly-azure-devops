@@ -154,7 +154,7 @@ Creates a new feature flag in Toggly.
 - **Tags** (optional): Comma-separated tags
 
 **Outputs:**
-- `Toggly.FeatureKey`: The created feature key
+- `Toggly.FeatureKey` is set when the server returns the created feature. Creation can succeed with an empty response if the caller lacks read access.
 
 **Example:**
 
@@ -324,7 +324,7 @@ Rolls back a release, restoring feature flags to their previous state.
 **Inputs:**
 - **Service Connection** (required)
 - **Release ID** (optional): Defaults to `$(Toggly.ReleaseId)`
-- **Reason** (optional): Reason for rollback
+- **Reason** (optional) is retained for compatibility. The task omits the reason from logs and the rollback API takes no reason parameter.
 
 **Example:**
 
@@ -488,7 +488,7 @@ The extension sets these variables for use in subsequent tasks:
 |----------|-------------|--------|
 | `Toggly.ReleaseId` | Release ID | Create Release, Associate Build |
 | `Toggly.ReleaseUrl` | Release URL | Create Release, Associate Build |
-| `Toggly.FeatureKey` | Feature Key | Create Feature |
+| `Toggly.FeatureKey` | Feature key when returned | Create Feature |
 
 ## Troubleshooting
 

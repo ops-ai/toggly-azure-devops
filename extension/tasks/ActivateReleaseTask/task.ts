@@ -1,4 +1,5 @@
 import * as tl from 'azure-pipelines-task-lib/task';
+import { getInput } from '../common/task-inputs';
 import { getTogglyConfig, validateServiceConnection } from '../common/service-connection';
 import { TogglyApiClient, requireEnvironment } from '../common/toggly-api';
 import { logSection, formatError, wait } from '../common/utils';
@@ -9,12 +10,12 @@ async function run(): Promise<void> {
     logSection('Toggly - Activate Release');
 
     // Get inputs
-    const connectedService = tl.getInput('connectedService', true)!;
-    const releaseId = tl.getInput('releaseId', false) || tl.getVariable('Toggly.ReleaseId');
-    const environment = tl.getInput('environment', true);
-    const waitForGates = tl.getBoolInput('waitForGates', false);
-    const gateTimeoutStr = tl.getInput('gateTimeout', false) || '300';
-    const gatePollIntervalStr = tl.getInput('gatePollInterval', false) || '10';
+    const connectedService = getInput('connectedService', true);
+    const releaseId = getInput('releaseId', false) || tl.getVariable('Toggly.ReleaseId');
+    const environment = getInput('environment', true);
+    const waitForGates = getInput('waitForGates', false)?.toUpperCase() === 'TRUE';
+    const gateTimeoutStr = getInput('gateTimeout', false) || '300';
+    const gatePollIntervalStr = getInput('gatePollInterval', false) || '10';
 
     if (!releaseId) {
       throw new Error('Release ID is required. Either provide it explicitly or ensure a previous task has set Toggly.ReleaseId variable.');
@@ -26,8 +27,6 @@ async function run(): Promise<void> {
     const gateTimeout = parseInt(gateTimeoutStr, 10);
     const gatePollInterval = parseInt(gatePollIntervalStr, 10);
 
-    console.log(`Release ID: ${releaseId}`);
-    console.log(`Environment: ${resolvedEnvironment}`);
     console.log(`Wait for Gates: ${waitForGates}`);
 
     // Get Toggly configuration from service connection
@@ -41,14 +40,14 @@ async function run(): Promise<void> {
     if (waitForGates) {
       console.log('');
       console.log(`Waiting for gates to pass (timeout: ${gateTimeout}s, poll interval: ${gatePollInterval}s)...`);
-      
+
       const startTime = Date.now();
       let gateStatus = await apiClient.getGateStatus(releaseId);
       logGateStatus(gateStatus);
 
       while (gateStatus.overallStatus === 'pending') {
         const elapsedTime = (Date.now() - startTime) / 1000;
-        
+
         if (elapsedTime >= gateTimeout) {
           throw new Error(`Gate timeout exceeded (${gateTimeout}s). Gates are still pending.`);
         }
@@ -75,9 +74,6 @@ async function run(): Promise<void> {
 
     console.log('');
     console.log('✓ Release activated successfully!');
-    console.log(`  Release ID: ${release.id}`);
-    console.log(`  Name: ${release.name}`);
-    console.log(`  Status: ${release.status}`);
 
     if (release.activatedAt) {
       console.log(`  Activated At: ${new Date(release.activatedAt).toLocaleString()}`);

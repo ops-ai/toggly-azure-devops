@@ -2,12 +2,13 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { spawnSync, SpawnSyncReturns } from 'child_process';
 import * as tl from 'azure-pipelines-task-lib/task';
+import { getInput } from '../common/task-inputs';
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 function validateVersion(version: string): void {
   if (!version || !VERSION_RE.test(version)) {
-    throw new Error(`version must be MAJOR.MINOR.PATCH (got ${JSON.stringify(version)})`);
+    throw new Error('version must be MAJOR.MINOR.PATCH');
   }
 }
 
@@ -112,14 +113,14 @@ function runPython(
  */
 export async function run(): Promise<number> {
   try {
-    const clientSecret = tl.getInput('clientSecret', true) || '';
+    const clientSecret = getInput('clientSecret', true);
     tl.setSecret(clientSecret);
 
-    const version = tl.getInput('version', true) || '';
-    const args = tl.getInput('args', true) || '';
-    const clientId = tl.getInput('clientId', true) || '';
-    const baseUrl = tl.getInput('baseUrl', false) || undefined;
-    const authority = tl.getInput('authority', false) || undefined;
+    const version = getInput('version', true);
+    const args = getInput('args', true);
+    const clientId = getInput('clientId', true);
+    const baseUrl = getInput('baseUrl', false) || undefined;
+    const authority = getInput('authority', false) || undefined;
 
     validateVersion(version);
     validateArgs(args);

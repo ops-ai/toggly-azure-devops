@@ -10,8 +10,11 @@ const mockWhich = jest.fn();
 const mockDebug = jest.fn();
 const mockError = jest.fn();
 
+jest.mock('../../common/task-inputs', () => ({
+  getInput: (...args: unknown[]) => mockGetInput(...args)
+}));
+
 jest.mock('azure-pipelines-task-lib/task', () => ({
-  getInput: (...args: unknown[]) => mockGetInput(...args),
   setSecret: (...args: unknown[]) => mockSetSecret(...args),
   setResult: (...args: unknown[]) => mockSetResult(...args),
   getVariable: (...args: unknown[]) => mockGetVariable(...args),

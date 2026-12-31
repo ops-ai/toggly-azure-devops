@@ -1,13 +1,19 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import * as tl from 'azure-pipelines-task-lib/task';
+import { endpointAuthority, endpointUrl, getInput, getAuthParameter } from '../task-inputs';
+import { getTogglyReleaseUrl } from '../utils';
 import { TogglyApiClient } from '../toggly-api';
 import { run } from '../../UpdateFeatureEnvTask/task';
 import fixture from './PendingChange.json';
 
+jest.mock('../task-inputs', () => ({
+  getInput: jest.fn(), getAuthParameter: jest.fn(), endpointUrl: jest.fn(), endpointAuthority: jest.fn()
+}));
+
 jest.mock('azure-pipelines-task-lib/task', () => ({
-  debug: jest.fn(), getVariable: jest.fn(), getInput: jest.fn(),
-  getEndpointUrl: jest.fn(), getEndpointAuthorization: jest.fn(), getEndpointDataParameter: jest.fn(),
-  getEndpointAuthorizationParameter: jest.fn(), setResult: jest.fn(),
+  debug: jest.fn(), getVariable: jest.fn(),
+  getEndpointAuthorization: jest.fn(),
+  setResult: jest.fn(),
   TaskResult: { Succeeded: 0, Failed: 1 }
 }));
 
@@ -46,15 +52,12 @@ beforeEach(() => {
   for (const map of [inputs, variables]) Object.keys(map).forEach(name => delete map[name]);
   Object.assign(inputs, { connectedService: 'service', applicationId: 'shop', featureKey: 'checkout',
     environment: 'Production', action: 'enable', idempotencyKey: key });
-  jest.mocked(tl.getEndpointUrl).mockImplementation((_id, optional) => {
-    if (!optional) throw new Error('Endpoint URL missing');
-    return undefined;
-  });
-  jest.mocked(tl.getInput).mockImplementation(name => inputs[name]);
+  jest.mocked(endpointUrl).mockReturnValue(undefined);
+  jest.mocked(getInput).mockImplementation(name => inputs[name]);
   jest.mocked(tl.getVariable).mockImplementation(name => variables[name]);
   jest.mocked(tl.getEndpointAuthorization).mockReturnValue(undefined);
-  jest.mocked(tl.getEndpointDataParameter).mockReturnValue(config.authority);
-  jest.mocked(tl.getEndpointAuthorizationParameter).mockImplementation((_endpoint, name) =>
+  jest.mocked(endpointAuthority).mockReturnValue(config.authority);
+  jest.mocked(getAuthParameter).mockImplementation((_endpoint, name) =>
     name === 'username' ? config.clientId : config.clientSecret);
 });
 
@@ -228,7 +231,7 @@ it.each([{}, { 'Build.BuildId': '1' }, { ...pipeline, 'System.TaskInstanceName':
 
 it('reuses one UUID across task, job and stage retries but separates new writes', async () => {
   delete inputs.idempotencyKey;
-  jest.mocked(tl.getEndpointUrl).mockReturnValue(config.baseUrl);
+  jest.mocked(endpointUrl).mockReturnValue(config.baseUrl);
   Object.assign(variables, pipeline);
   const submit = async () => {
     replies.push(fixture.retried);
@@ -264,7 +267,7 @@ it('reuses one UUID across task, job and stage retries but separates new writes'
 });
 
 it('honors explicit keys and versioned service connections across invocations', async () => {
-  jest.mocked(tl.getEndpointUrl).mockReturnValue('https://private.example.test/gateway/api/v1/');
+  jest.mocked(endpointUrl).mockReturnValue('https://private.example.test/gateway/api/v1/');
   Object.assign(inputs, { action: 'custom', filters: '[{"name":"Beta","parameters":{"limit":20}}]' });
   replies.push(fixture.pending, fixture.retried);
   await run();
@@ -303,7 +306,7 @@ it.each<Record<string, string>>([
   { clientId: 'app-a', clientSecret: 'secret-a' }
 ])('uses the whole service connection to avoid debug output of credentials %#', async parameters => {
   jest.mocked(tl.getEndpointAuthorization).mockReturnValue({ scheme: 'Basic', parameters });
-  jest.mocked(tl.getEndpointAuthorizationParameter).mockImplementation(() => {
+  jest.mocked(getAuthParameter).mockImplementation(() => {
     throw new Error('Would print credential to task debug stream');
   });
   replies.push(fixture.applied);
@@ -322,4 +325,83 @@ it('does not reveal malformed credential data from task library exceptions', asy
   expect(tl.setResult).toHaveBeenCalledWith(tl.TaskResult.Failed, expect.any(String));
   expect(logs()).not.toContain('example-secret');
   expect(requests).toHaveLength(0);
+});
+
+it('accepts empty HTTP 200 for a newly created definition without read access', async () => {
+  replies.push({ status: 200, body: '' });
+  await expect(new TogglyApiClient(config).createFeature('shop', { name: 'Demo', featureKey: 'demo' }))
+    .resolves.toBeUndefined();
+});
+
+it.each([{ status: 200, body: '{}' }, { status: 200, body: '""' }, { status: 200, body: 'null' },
+  { status: 202, body: '' }, { status: 204, body: '' }])('refuses invalid creation response %#', async reply => {
+  replies.push(reply);
+  await expect(new TogglyApiClient(config).createFeature('shop', { name: 'Demo', featureKey: 'demo' }))
+    .rejects.toThrow(/invalid/i);
+});
+
+it('preserves the configured authority prefix without double slashes', async () => {
+  const client = new TogglyApiClient({ ...config, authority: config.authority + '/tenant/' });
+  replies.push({ status: 200, body: { access_token: 'example-token', expires_in: 300 } }, fixture.pending);
+  await expect(write(client)).resolves.toMatchObject(fixture.pending.body);
+  expect(requests[0].url).toBe(config.authority + '/tenant/connect/token');
+  expect(requests[0].maxRedirects).toBe(0);
+});
+
+it('keeps reserved characters inside each path segment and query value', async () => {
+  const client = new TogglyApiClient(config);
+  const operations = [
+    () => client.createFeature('shop#1', { featureKey: 'demo', name: 'Demo' }),
+    () => client.updateFeature('shop#1', 'demo#1', {}),
+    () => client.updateFeatureEnvironment('shop#1', 'Prod?', 'demo#1', []),
+    () => client.getReleaseDetails('r#1'),
+    () => client.getGateStatus('r#1'),
+    () => client.activateRelease('r#1', 'Prod?#'),
+    () => client.rollbackRelease('r#1', 'Prod?#'),
+    () => client.notifyDeploymentEvent('r#1', 'deployment_started', 'Azure', 'Prod')
+  ];
+  for (const operation of operations) {
+    replies.push(fixture.denied);
+    await expect(operation()).rejects.toThrow(/HTTP 403/);
+  }
+  expect(requests.slice(1).map(request => request.url)).toEqual([
+    '/v2/applications/shop%231/features', '/v2/applications/shop%231/features/demo%231',
+    '/v2/applications/shop%231/environments/Prod%3F/features/demo%231', '/v2/releases/r%231',
+    '/v2/releases/r%231/gates/status', '/v2/releases/r%231/activate?environment=Prod%3F%23',
+    '/v2/releases/r%231/rollback?environment=Prod%3F%23', '/v2/releases/r%231/events'
+  ]);
+});
+
+it.each(['.', '..', '', ' ', '../other', 'a/../b', '..\\other', '/other', 'a\nb'])(
+  'rejects ambiguous resource segments before HTTP %#', async segment => {
+    const client = new TogglyApiClient(config);
+    await expect(client.createFeature(segment, { featureKey: 'x', name: 'X' })).rejects.toThrow(/target/i);
+    await expect(client.updateFeature('shop', segment, {})).rejects.toThrow(/target/i);
+    await expect(client.updateFeatureEnvironment('shop', segment, 'demo', [])).rejects.toThrow(/target/i);
+    await expect(client.activateRelease(segment, 'Prod')).rejects.toThrow(/target/i);
+    expect(requests).toHaveLength(0);
+  }
+);
+
+it.each(['relative/path', 'file:///tmp/path', 'https://example.test/api?foo=x', 'https://example.test/api#v2',
+  'https://example.test/api/../v2', 'https://example.test/api/%2e%2e/v2', 'https://a:b@example.test'])(
+  'refuses an invalid API base or authority before authentication %#', value => {
+    expect(() => new TogglyApiClient({ ...config, baseUrl: value })).toThrow(/URL/);
+    expect(() => new TogglyApiClient({ ...config, authority: value })).toThrow(/URL/);
+    expect(requests).toHaveLength(0);
+  }
+);
+
+it('uses an explicit API root without silently changing the host or prefix', async () => {
+  const client = new TogglyApiClient({ ...config, baseUrl: 'https://example.test:8443/' });
+  replies.push(fixture.pending);
+  await expect(write(client)).resolves.toMatchObject(fixture.pending.body);
+  expect(axios.getUri(requests[1])).toBe('https://example.test:8443/v2/applications/shop/environments/Production/features/checkout');
+});
+
+it('preserves the release link host and gateway prefix and escapes the resource', () => {
+  expect(getTogglyReleaseUrl('test#1', 'https://api.example.test/gateway/api/v2/'))
+    .toBe('https://api.example.test/gateway/releases/test%231');
+  expect(getTogglyReleaseUrl('test#1', 'https://app.toggly.io/api'))
+    .toBe('https://app.toggly.io/releases/test%231');
 });

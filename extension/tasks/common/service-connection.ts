@@ -1,4 +1,5 @@
 import * as tl from 'azure-pipelines-task-lib/task';
+import { endpointAuthority, endpointUrl, getAuthParameter } from './task-inputs';
 import { TogglyConfig } from './types';
 
 /**
@@ -8,7 +9,9 @@ import { TogglyConfig } from './types';
  * (parameters username / password). Optional Authority is an endpoint data field.
  */
 export function getTogglyConfig(serviceConnectionName: string): TogglyConfig {
-  const endpointUrl = tl.getEndpointUrl(serviceConnectionName, true);
+  if (!serviceConnectionName.trim() || /##|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(serviceConnectionName)) {
+    throw new Error('Invalid service connection identifier.');
+  }
 
   // The task library logs individual auth parameter values at debug level.
   // Read the complete endpoint first and retain support for older, parameter-only agents.
@@ -20,21 +23,12 @@ export function getTogglyConfig(serviceConnectionName: string): TogglyConfig {
   }
   const auth = (name: string) => parameters
     ? parameters[name] || parameters[name.toLowerCase()]
-    : tl.getEndpointAuthorizationParameter(serviceConnectionName, name, true);
+    : getAuthParameter(serviceConnectionName, name);
   const clientId = auth('username') || auth('clientId') || '';
   const clientSecret = auth('password') || auth('clientSecret') || '';
 
-  let authority = 'https://auth.toggly.io';
-  try {
-    authority =
-      tl.getEndpointDataParameter(serviceConnectionName, 'authority', true) ||
-      auth('authority') ||
-      authority;
-  } catch {
-    // Optional field — keep default when the connection has no data block.
-  }
-
-  const baseUrl = endpointUrl || 'https://app.toggly.io/api';
+  const authority = endpointAuthority(serviceConnectionName) || auth('authority') || 'https://auth.toggly.io';
+  const baseUrl = endpointUrl(serviceConnectionName) || 'https://app.toggly.io/api';
 
   if (!clientId || !clientSecret) {
     throw new Error(
