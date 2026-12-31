@@ -1,90 +1,79 @@
+import { createHash } from 'node:crypto';
 import * as tl from 'azure-pipelines-task-lib/task';
+import { isFilterArray, pendingMessage } from '../common/environment-write';
 import { getTogglyConfig, validateServiceConnection } from '../common/service-connection';
 import { TogglyApiClient } from '../common/toggly-api';
 import { FeatureFilter } from '../common/types';
-import { logSection, formatError, parseJsonSafe } from '../common/utils';
+import { logSection, formatError } from '../common/utils';
 
-async function run(): Promise<void> {
+function getFilters(): FeatureFilter[] {
+  switch (tl.getInput('action', true)) {
+    case 'enable':
+      return [{ name: 'AlwaysOn' }];
+    case 'disable':
+      return [];
+    case 'custom': {
+      const input = tl.getInput('filters', true)!;
+      try {
+        const parsed: unknown = JSON.parse(input);
+        if (isFilterArray(parsed)) return parsed;
+      } catch {
+        // JSON parser errors can contain input text.
+      }
+      throw new Error('Custom filters must be a JSON array of named filters.');
+    }
+    default:
+      throw new Error('Unknown feature environment action.');
+  }
+}
+
+function getWriteKey(target: string[]): string {
+  const explicit = tl.getInput('idempotencyKey', false);
+  if (explicit) return explicit;
+
+  // Job IDs, task instance IDs and attempt numbers can change on retries.
+  const identity = [
+    'System.TeamProjectId', 'Build.BuildId', 'System.StageName', 'System.JobName', 'System.TaskInstanceName'
+  ].map(name => tl.getVariable(name)?.trim());
+  if (tl.getVariable('Release.ReleaseId') || identity.some(value => !value)) {
+    throw new Error('Provide idempotencyKey for classic releases or when the pipeline step identity is incomplete.');
+  }
+
+  // UUIDv8. Omit filters so a changed proposal under the same step conflicts on the server.
+  const identityBytes = JSON.stringify(['TogglyUpdateFeatureEnv', identity, target]);
+  const digest = createHash('sha256').update(identityBytes).digest();
+  digest[6] = (digest[6] & 0x0f) | 0x80;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = digest.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export async function run(): Promise<void> {
   try {
     logSection('Toggly - Update Feature Environment');
-
-    // Get inputs
     const connectedService = tl.getInput('connectedService', true)!;
     const applicationId = tl.getInput('applicationId', true)!;
     const environment = tl.getInput('environment', true)!;
     const featureKey = tl.getInput('featureKey', true)!;
-    const action = tl.getInput('action', true)!;
-    const filtersJson = tl.getInput('filters', false);
-
-    console.log(`Application ID: ${applicationId}`);
-    console.log(`Environment: ${environment}`);
-    console.log(`Feature Key: ${featureKey}`);
-    console.log(`Action: ${action}`);
-
-    // Get Toggly configuration from service connection
     const config = getTogglyConfig(connectedService);
     validateServiceConnection(config);
-
-    // Create API client
-    const apiClient = new TogglyApiClient(config);
-
-    // Determine filters based on action
-    let filters: FeatureFilter[];
-
-    switch (action) {
-      case 'enable':
-        filters = [{
-          name: 'AlwaysOn',
-          parameters: {}
-        }];
-        console.log('Enabling feature (AlwaysOn)');
-        break;
-
-      case 'disable':
-        filters = [];
-        console.log('Disabling feature (removing all filters)');
-        break;
-
-      case 'custom':
-        if (!filtersJson) {
-          throw new Error('Custom filters JSON is required when action is "custom"');
-        }
-        filters = parseJsonSafe<FeatureFilter[]>(filtersJson, 'filters');
-        console.log(`Custom filters: ${filters.length} filter(s)`);
-        break;
-
-      default:
-        throw new Error(`Unknown action: ${action}`);
-    }
-
-    // Update feature environment
-    console.log('');
-    console.log('Updating feature environment...');
-    const result = await apiClient.updateFeatureEnvironment(
-      applicationId,
-      environment,
-      featureKey,
-      filters
+    const filters = getFilters();
+    const key = getWriteKey([connectedService, config.baseUrl, applicationId, environment, featureKey]);
+    const result = await new TogglyApiClient(config).updateFeatureEnvironment(
+      applicationId, environment, featureKey, filters, key
     );
-
-    console.log('');
-    console.log('✓ Feature environment updated successfully!');
-    console.log(`  Applied filters: ${result.length}`);
-    
-    if (result.length > 0) {
-      console.log('  Filters:');
-      for (const filter of result) {
-        console.log(`    - ${filter.name}`);
-      }
+    if (result.status === 'pending') {
+      tl.setResult(tl.TaskResult.Failed, pendingMessage(result));
+      return;
     }
 
-    tl.setResult(tl.TaskResult.Succeeded, 'Feature environment updated successfully');
+    if (result.filters) console.log(`Returned filters: ${result.filters.length}`);
+    tl.setResult(tl.TaskResult.Succeeded, 'Feature environment update accepted (HTTP 200)');
   } catch (error) {
-    const errorMessage = formatError(error);
-    console.error('Failed to update feature environment:', errorMessage);
-    tl.setResult(tl.TaskResult.Failed, errorMessage);
+    tl.setResult(tl.TaskResult.Failed, formatError(error));
   }
 }
 
-run();
-
+if (require.main === module) {
+  void run();
+}

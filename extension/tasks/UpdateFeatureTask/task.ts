@@ -60,8 +60,10 @@ async function run(): Promise<void> {
 
     console.log('');
     console.log('✓ Feature updated successfully!');
-    console.log(`  Feature Key: ${result.featureKey}`);
-    console.log(`  Name: ${result.name}`);
+    if (result) {
+      console.log(`  Feature Key: ${result.featureKey}`);
+      console.log(`  Name: ${result.name}`);
+    }
 
     tl.setResult(tl.TaskResult.Succeeded, 'Feature updated successfully');
   } catch (error) {

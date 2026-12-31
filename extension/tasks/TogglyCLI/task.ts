@@ -153,6 +153,10 @@ export async function run(): Promise<number> {
 
     console.log(`Toggly CLI ${version}: running`);
     const runCode = runPython(python, scriptPath, 'run', env);
+    if (runCode === 3) {
+      tl.setResult(tl.TaskResult.Failed, 'Change pending approval. See the CLI output for the change ID and verify the result before continuing.');
+      return runCode;
+    }
     if (runCode !== 0) {
       tl.setResult(tl.TaskResult.Failed, `toggly_action.py run exited with code ${runCode}`);
       return runCode;

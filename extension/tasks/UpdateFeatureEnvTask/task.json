@@ -13,8 +13,8 @@
   "author": "Toggly",
   "version": {
     "Major": 1,
-    "Minor": 0,
-    "Patch": 5
+    "Minor": 1,
+    "Patch": 0
   },
   "instanceNameFormat": "Update Feature $(featureKey) on $(environment)",
   "inputs": [
@@ -45,6 +45,13 @@
       "label": "Feature Key",
       "required": true,
       "helpMarkDown": "The key of the feature to configure"
+    },
+    {
+      "name": "idempotencyKey",
+      "type": "string",
+      "label": "Idempotency key (UUID)",
+      "required": false,
+      "helpMarkDown": "Use one nonempty hyphenated UUID per write. Reuse it only on identical retries. Required for classic releases or incomplete run identities. Otherwise a key is derived from the pipeline run, named step and target."
     },
     {
       "name": "action",

@@ -1,6 +1,6 @@
 {
   "name": "toggly-cli-task",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Azure DevOps task to install and run a pinned Toggly CLI",
   "main": "index.js",
   "scripts": {},

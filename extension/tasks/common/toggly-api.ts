@@ -1,4 +1,8 @@
-import axios, { AxiosInstance, AxiosError } from 'axios';
+import axios, { AxiosInstance } from 'axios';
+import { randomUUID } from 'node:crypto';
+import {
+  EnvironmentWriteResult, invalidResponse, isFilterArray, pendingMessage, readEnvironmentResult, readPending
+} from './environment-write';
 import * as tl from 'azure-pipelines-task-lib/task';
 import {
   TogglyConfig,
@@ -43,31 +47,12 @@ export class TogglyApiClient {
     this.httpClient = axios.create({
       baseURL: config.baseUrl,
       timeout: 30000,
+      maxRedirects: 0,
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'Toggly-AzureDevOps-Extension/2.1.0'
+        'User-Agent': 'Toggly-AzureDevOps-Extension/2.2.0'
       }
     });
-
-    // Add retry logic
-    this.httpClient.interceptors.response.use(
-      response => response,
-      async error => {
-        const config = error.config;
-        if (!config || !config.retry) {
-          config.retry = 0;
-        }
-        
-        if (config.retry >= 3) {
-          return Promise.reject(error);
-        }
-        
-        config.retry += 1;
-        const delay = Math.pow(2, config.retry) * 1000;
-        await new Promise(resolve => setTimeout(resolve, delay));
-        return this.httpClient(config);
-      }
-    );
   }
 
   /**
@@ -90,47 +75,77 @@ export class TogglyApiClient {
       params.append('scope', 'apiAccess');
 
       const response = await axios.post<OAuth2TokenResponse>(tokenUrl, params, {
+        maxRedirects: 0,
+        timeout: 30000,
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded'
         }
       });
 
+      if (response.status !== 200 || typeof response.data?.access_token !== 'string' || !response.data.access_token.trim()) {
+        throw new Error('Invalid token response');
+      }
       this.accessToken = response.data.access_token;
       // Set expiry to 90% of the actual expiry time to ensure we refresh before it expires
       this.tokenExpiry = Date.now() + (response.data.expires_in * 1000 * 0.9);
 
       tl.debug('Access token acquired successfully');
       return this.accessToken;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      throw new Error(`Failed to acquire access token: ${axiosError.message}`);
+    } catch {
+      throw new Error('Failed to acquire access token. Check the service connection.');
     }
   }
 
-  /**
-   * Make authenticated request
-   */
-  private async makeRequest<T>(method: string, url: string, data?: any): Promise<T> {
+  private async send(method: string, path: string, data?: unknown, key?: string) {
     const token = await this.acquireToken();
+    const url = /\/v\d+\/?$/i.test(this.config.baseUrl) ? path : withV2Prefix(path);
+    const headers = { Authorization: `Bearer ${token}`, ...(key && { 'Idempotency-Key': key }) };
 
-    try {
-      const response = await this.httpClient.request<T>({
-        method,
-        url: withV2Prefix(url),
-        data,
-        headers: {
-          'Authorization': `Bearer ${token}`
+    for (let attempt = 0; ; attempt++) {
+      let response;
+      try {
+        // Keep the wire body so JSON "" cannot be confused with an empty HTTP response.
+        response = await this.httpClient.request<unknown>({ method, url, data, headers, responseType: 'text' });
+      } catch (error) {
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        if (status === 409) throw new Error('HTTP 409. Reconcile the previous request before submitting another.');
+        if (status) throw new Error(`Management request failed (HTTP ${status}).`);
+        // Never replay an unkeyed mutation, or retry a denial or conflict.
+        if (attempt >= 3 || (!key && method !== 'GET') || !axios.isAxiosError(error) ||
+            !['ECONNABORTED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN'].includes(error.code ?? '')) {
+          throw new Error('Management request interrupted. Check the result before retrying.');
         }
-      });
-
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      const errorMessage = axiosError.response?.data 
-        ? JSON.stringify(axiosError.response.data) 
-        : axiosError.message;
-      throw new Error(`API request failed: ${errorMessage}`);
+        await new Promise(resolve => setTimeout(resolve, 2000 * 2 ** attempt));
+        continue;
+      }
+      const { status, data: raw } = response;
+      let body: unknown = raw;
+      if (typeof raw === 'string') {
+        try {
+          body = raw === '' ? undefined : JSON.parse(raw);
+        } catch {
+          throw invalidResponse(status);
+        }
+      }
+      return { status, body, secrets: [this.config.clientSecret, token] };
     }
+  }
+
+  private async makeRequest<T>(
+    method: string, url: string, expected: 'id' | 'releaseId' | 'featureKey' | 'overallStatus', data?: unknown
+  ): Promise<T> {
+    const { status, body, secrets } = await this.send(method, url, data);
+    const pending = readPending(status, body, secrets);
+    if (pending) throw new Error(pendingMessage(pending));
+    // The definition update can succeed without permission to read the updated feature.
+    if (method === 'PUT' && expected === 'featureKey' && body === undefined) return body as T;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalidResponse(status);
+    const field = (body as Record<string, unknown>)[expected];
+    if (typeof field !== 'string' || !field.trim() || /##|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(field) ||
+        (expected === 'overallStatus' && !['pending', 'passed', 'failed'].includes(field))) {
+      throw invalidResponse(status);
+    }
+    return body as T;
   }
 
   /**
@@ -138,7 +153,7 @@ export class TogglyApiClient {
    */
   async createRelease(request: CreateReleaseRequest): Promise<ReleaseResponse> {
     tl.debug(`Creating release: ${request.name}`);
-    return await this.makeRequest<ReleaseResponse>('POST', '/releases', request);
+    return await this.makeRequest<ReleaseResponse>('POST', '/releases', 'id', request);
   }
 
   /**
@@ -146,7 +161,7 @@ export class TogglyApiClient {
    */
   async associateBuild(request: AssociateBuildRequest): Promise<AssociateBuildResponse> {
     tl.debug(`Associating build with release: ${request.projectKey}`);
-    return await this.makeRequest<AssociateBuildResponse>('POST', '/releases/associate-build', request);
+    return await this.makeRequest<AssociateBuildResponse>('POST', '/releases/associate-build', 'releaseId', request);
   }
 
   /**
@@ -154,7 +169,7 @@ export class TogglyApiClient {
    */
   async getReleaseDetails(releaseId: string): Promise<ReleaseDetails> {
     tl.debug(`Getting release details: ${releaseId}`);
-    return await this.makeRequest<ReleaseDetails>('GET', `/releases/${releaseId}`);
+    return await this.makeRequest<ReleaseDetails>('GET', `/releases/${releaseId}`, 'id');
   }
 
   /**
@@ -165,7 +180,7 @@ export class TogglyApiClient {
     return await this.makeRequest<FeatureDefinition>(
       'POST',
       `/applications/${applicationId}/features`,
-      feature
+      'featureKey', feature
     );
   }
 
@@ -176,12 +191,12 @@ export class TogglyApiClient {
     applicationId: string,
     featureKey: string,
     feature: Partial<FeatureDefinition>
-  ): Promise<FeatureDefinition> {
+  ): Promise<FeatureDefinition | undefined> {
     tl.debug(`Updating feature: ${featureKey}`);
-    return await this.makeRequest<FeatureDefinition>(
+    return await this.makeRequest<FeatureDefinition | undefined>(
       'PUT',
       `/applications/${applicationId}/features/${featureKey}`,
-      feature
+      'featureKey', feature
     );
   }
 
@@ -192,14 +207,22 @@ export class TogglyApiClient {
     applicationId: string,
     environment: string,
     featureKey: string,
-    filters: FeatureFilter[]
-  ): Promise<FeatureFilter[]> {
-    tl.debug(`Updating feature environment: ${featureKey} in ${environment}`);
-    return await this.makeRequest<FeatureFilter[]>(
-      'PUT',
-      `/applications/${applicationId}/environments/${environment}/features/${featureKey}`,
-      { filters }
+    filters: FeatureFilter[],
+    idempotencyKey: string = randomUUID()
+  ): Promise<EnvironmentWriteResult> {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(idempotencyKey) ||
+        idempotencyKey === '00000000-0000-0000-0000-000000000000') {
+      throw new Error('idempotencyKey must be a nonempty hyphenated UUID.');
+    }
+    if (!isFilterArray(filters)) throw new Error('Expected a JSON array of feature filters.');
+    const [app, env, feature] = [applicationId, environment, featureKey].map(value => {
+      if (!value.trim() || value === '.' || value === '..') throw new Error('Invalid environment write target.');
+      return encodeURIComponent(value);
+    });
+    const { status, body, secrets } = await this.send(
+      'PUT', `/applications/${app}/environments/${env}/features/${feature}`, filters, idempotencyKey
     );
+    return readEnvironmentResult(status, body, secrets);
   }
 
   /**
@@ -207,7 +230,7 @@ export class TogglyApiClient {
    */
   async getGateStatus(releaseId: string): Promise<GateStatusResponse> {
     tl.debug(`Getting gate status for release: ${releaseId}`);
-    return await this.makeRequest<GateStatusResponse>('GET', `/releases/${releaseId}/gates/status`);
+    return await this.makeRequest<GateStatusResponse>('GET', `/releases/${releaseId}/gates/status`, 'overallStatus');
   }
 
   /**
@@ -218,7 +241,7 @@ export class TogglyApiClient {
     tl.debug(`Activating release: ${releaseId} in ${env}`);
     return await this.makeRequest<ReleaseDetails>(
       'POST',
-      `/releases/${releaseId}/activate?environment=${encodeURIComponent(env)}`
+      `/releases/${releaseId}/activate?environment=${encodeURIComponent(env)}`, 'id'
     );
   }
 
@@ -230,7 +253,7 @@ export class TogglyApiClient {
     tl.debug(`Rolling back release: ${releaseId} in ${env}`);
     return await this.makeRequest<ReleaseDetails>(
       'POST',
-      `/releases/${releaseId}/rollback?environment=${encodeURIComponent(env)}`
+      `/releases/${releaseId}/rollback?environment=${encodeURIComponent(env)}`, 'id'
     );
   }
 
@@ -247,7 +270,7 @@ export class TogglyApiClient {
     tl.debug(`Notifying deployment event: ${eventType} for release ${releaseId}`);
     return await this.makeRequest<GateStatusResponse>(
       'POST',
-      `/releases/${releaseId}/events`,
+      `/releases/${releaseId}/events`, 'overallStatus',
       {
         eventType,
         provider,
