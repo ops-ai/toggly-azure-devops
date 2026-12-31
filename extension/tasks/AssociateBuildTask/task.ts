@@ -1,11 +1,12 @@
 import * as tl from 'azure-pipelines-task-lib/task';
+import { getInput } from '../common/task-inputs';
 import { getTogglyConfig, validateServiceConnection } from '../common/service-connection';
 import { TogglyApiClient } from '../common/toggly-api';
 import { AssociateBuildRequest } from '../common/types';
-import { 
-  logSection, 
-  formatError, 
-  setPipelineVariable, 
+import {
+  logSection,
+  formatError,
+  setPipelineVariable,
   getAzureDevOpsBuildInfo,
   replaceVariables,
   getTogglyReleaseUrl
@@ -16,16 +17,12 @@ async function run(): Promise<void> {
     logSection('Toggly - Associate Build');
 
     // Get inputs
-    const connectedService = tl.getInput('connectedService', true)!;
-    const projectKey = tl.getInput('projectKey', true)!;
-    const environment = tl.getInput('environment', true)!;
-    const mode = tl.getInput('mode', true)!;
-    const releaseTemplateKey = tl.getInput('releaseTemplateKey', false);
-    const namePattern = tl.getInput('namePattern', false);
-
-    console.log(`Project Key: ${projectKey}`);
-    console.log(`Environment: ${environment}`);
-    console.log(`Mode: ${mode}`);
+    const connectedService = getInput('connectedService', true);
+    const projectKey = getInput('projectKey', true);
+    const environment = getInput('environment', true);
+    const mode = getInput('mode', true);
+    const releaseTemplateKey = getInput('releaseTemplateKey', false);
+    const namePattern = getInput('namePattern', false);
 
     // Get Toggly configuration from service connection
     const config = getTogglyConfig(connectedService);
@@ -33,7 +30,7 @@ async function run(): Promise<void> {
 
     // Get Azure DevOps build information
     const buildInfo = getAzureDevOpsBuildInfo();
-    
+
     console.log('');
     console.log('Build Information:');
     console.log(`  Pipeline: ${buildInfo.pipelineName}`);
@@ -71,12 +68,10 @@ async function run(): Promise<void> {
         buildNumber: buildInfo.buildNumber || '',
         commitSha: buildInfo.commitSha || ''
       });
-      
+
       request.createOptions = {
         namePattern: processedPattern
       };
-      
-      console.log(`Release Name Pattern: ${processedPattern}`);
     }
 
     // Associate build
@@ -86,16 +81,12 @@ async function run(): Promise<void> {
 
     console.log('');
     console.log('✓ Build associated successfully!');
-    console.log(`  Release ID: ${response.releaseId}`);
 
     // Set output variables
     setPipelineVariable('Toggly.ReleaseId', response.releaseId);
-    
+
     const releaseUrl = response.releaseUrl || getTogglyReleaseUrl(response.releaseId, config.baseUrl);
     setPipelineVariable('Toggly.ReleaseUrl', releaseUrl);
-
-    console.log('');
-    console.log(`View release: ${releaseUrl}`);
 
     tl.setResult(tl.TaskResult.Succeeded, 'Build associated successfully');
   } catch (error) {

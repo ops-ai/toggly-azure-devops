@@ -1,6 +1,6 @@
 {
   "name": "toggly-create-release-task",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Azure DevOps task to create a Toggly release",
   "main": "index.js",
   "scripts": {},

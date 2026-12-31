@@ -10,8 +10,11 @@ const mockWhich = jest.fn();
 const mockDebug = jest.fn();
 const mockError = jest.fn();
 
+jest.mock('../../common/task-inputs', () => ({
+  getInput: (...args: unknown[]) => mockGetInput(...args)
+}));
+
 jest.mock('azure-pipelines-task-lib/task', () => ({
-  getInput: (...args: unknown[]) => mockGetInput(...args),
   setSecret: (...args: unknown[]) => mockSetSecret(...args),
   setResult: (...args: unknown[]) => mockSetResult(...args),
   getVariable: (...args: unknown[]) => mockGetVariable(...args),
@@ -205,4 +208,21 @@ describe('vendored toggly_action.py', () => {
     const sourceBytes = fs.readFileSync(source);
     expect(vendoredBytes.equals(sourceBytes)).toBe(true);
   });
+});
+
+it('preserves CLI 0.6.0 pending output and stops the pipeline with exit code 3', async () => {
+  jest.clearAllMocks();
+  const inputs: Record<string, string> = {
+    version: '0.6.0', args: 'feature update-environment --idempotency-key 39ae880e-eb2b-4b5c-a612-de4d98a95add',
+    clientId: 'client', clientSecret: 'secret'
+  };
+  mockGetInput.mockImplementation((name: string) => inputs[name]);
+  mockWhich.mockReturnValue('/usr/bin/python3');
+  mockSpawnSync.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 3 });
+  expect(await run()).toBe(3);
+  expect(mockSpawnSync.mock.calls[1][2]).toMatchObject({
+    stdio: 'inherit', env: { TOGGLY_CLI_VERSION: '0.6.0', TOGGLY_ARGS: inputs.args }
+  });
+  expect(mockSetResult).toHaveBeenCalledWith(1, expect.stringMatching(/pending/i));
+  expect(mockSetResult).not.toHaveBeenCalledWith(0, expect.anything());
 });

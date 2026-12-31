@@ -1,6 +1,6 @@
 {
   "name": "toggly-update-feature-env-task",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Azure DevOps task to update Toggly feature environment",
   "main": "index.js",
   "scripts": {},

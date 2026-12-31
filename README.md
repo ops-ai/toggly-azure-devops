@@ -42,7 +42,7 @@ npm run build
 # Package the extension
 npm run package
 
-# This creates toggly-azure-devops-extension-1.0.0.vsix
+# This creates the versioned VSIX package.
 ```
 
 Upload the VSIX file to your Azure DevOps organization:
@@ -154,7 +154,7 @@ Creates a new feature flag in Toggly.
 - **Tags** (optional): Comma-separated tags
 
 **Outputs:**
-- `Toggly.FeatureKey`: The created feature key
+- `Toggly.FeatureKey` is set when the server returns the created feature. Creation can succeed with an empty response if the caller lacks read access.
 
 **Example:**
 
@@ -204,6 +204,7 @@ Enable, disable, or configure a feature flag on a specific environment.
 - **Feature Key** (required): Feature to configure
 - **Action** (required): Enable, Disable, or Custom Filters
 - **Filters** (optional): JSON array of filters (for Custom action)
+- **Idempotency key** (optional for uniquely named build steps) — see [Approval and retries](#approval-and-retries).
 
 **Example:**
 
@@ -241,6 +242,58 @@ Enable, disable, or configure a feature flag on a specific environment.
       }]
 ```
 
+#### Approval and retries
+
+Extension 2.2.0 includes version 1.1.0 of the typed tasks. Use a unique YAML
+step name per write. For a loop, a classic release, a retry across pipeline
+runs or a runner without a complete step identity, provide a nonempty
+hyphenated UUID generated once before each logical write.
+
+```yaml
+- task: TogglyUpdateFeatureEnv@1
+  name: enableCheckout
+  inputs:
+    connectedService: Toggly-Production
+    applicationId: shop
+    environment: Production
+    featureKey: checkout
+    action: enable
+    idempotencyKey: $(CheckoutWriteId)
+```
+
+Without an explicit key, the task derives one from the project, build, stage,
+job and step names, service connection and target. Attempt counters and job IDs
+can change without changing that key. Reuse it only with the same account, URL,
+method and body. A retry while pending returns the original change ID.
+A changed proposal under the same key can produce HTTP 409. Check the prior
+request before creating a new proposal with a fresh UUID. Deduplication
+applies only to pending writes.
+
+The environment task sends a JSON filter array with
+`PUT /api/v2/applications/{app}/environments/{env}/features/{key}`.
+Use the final connection URL. The typed tasks append `/v2` to an unversioned
+API base and preserve existing version prefixes. Redirects are rejected.
+
+| Server response | Task outcome |
+| --- | --- |
+| HTTP 200 with a filter array or empty body | Success. Legacy workspaces can return live filters for a staged write. Verify live state separately there. |
+| HTTP 202 or 200 with `{"status":"pending","changeId":"…"}` | Failure with the ID. Wait for review and verify live state before continuing. |
+| Denial, conflict, malformed result, redirect or unexpected status | Failure. Reconcile with the approval queue and live state before resubmission. |
+
+Keep downstream steps conditional on success. Avoid `continueOnError` or
+`always()` for dependent deployments. Definition and release tasks also
+stop on pending responses. They cannot request approvals for unsupported
+release actions.
+
+#### Pinned CLI commands
+
+`TogglyCLI@1` runs the exact binary you specify. For pending environment writes,
+pin CLI 0.6.0 once published and verified. Earlier pins such as 0.2.1 cannot
+be relied on to distinguish pending writes. Pass a stable UUID with
+`--idempotency-key` in your arguments. The CLI prints the ID and exits 3 on
+pending, which fails the task. Keep secrets out of arguments. Include the API
+version in any explicit CLI base URL.
+
 ### 6. Toggly - Activate Release
 
 Activates a release, applying all feature flag changes. Can wait for gates to pass.
@@ -271,7 +324,7 @@ Rolls back a release, restoring feature flags to their previous state.
 **Inputs:**
 - **Service Connection** (required)
 - **Release ID** (optional): Defaults to `$(Toggly.ReleaseId)`
-- **Reason** (optional): Reason for rollback
+- **Reason** (optional) is retained for compatibility. The task omits the reason from logs and the rollback API takes no reason parameter.
 
 **Example:**
 
@@ -435,7 +488,7 @@ The extension sets these variables for use in subsequent tasks:
 |----------|-------------|--------|
 | `Toggly.ReleaseId` | Release ID | Create Release, Associate Build |
 | `Toggly.ReleaseUrl` | Release URL | Create Release, Associate Build |
-| `Toggly.FeatureKey` | Feature Key | Create Feature |
+| `Toggly.FeatureKey` | Feature key when returned | Create Feature |
 
 ## Troubleshooting
 

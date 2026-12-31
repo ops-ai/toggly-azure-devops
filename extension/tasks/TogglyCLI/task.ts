@@ -2,12 +2,13 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { spawnSync, SpawnSyncReturns } from 'child_process';
 import * as tl from 'azure-pipelines-task-lib/task';
+import { getInput } from '../common/task-inputs';
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 function validateVersion(version: string): void {
   if (!version || !VERSION_RE.test(version)) {
-    throw new Error(`version must be MAJOR.MINOR.PATCH (got ${JSON.stringify(version)})`);
+    throw new Error('version must be MAJOR.MINOR.PATCH');
   }
 }
 
@@ -112,14 +113,14 @@ function runPython(
  */
 export async function run(): Promise<number> {
   try {
-    const clientSecret = tl.getInput('clientSecret', true) || '';
+    const clientSecret = getInput('clientSecret', true);
     tl.setSecret(clientSecret);
 
-    const version = tl.getInput('version', true) || '';
-    const args = tl.getInput('args', true) || '';
-    const clientId = tl.getInput('clientId', true) || '';
-    const baseUrl = tl.getInput('baseUrl', false) || undefined;
-    const authority = tl.getInput('authority', false) || undefined;
+    const version = getInput('version', true);
+    const args = getInput('args', true);
+    const clientId = getInput('clientId', true);
+    const baseUrl = getInput('baseUrl', false) || undefined;
+    const authority = getInput('authority', false) || undefined;
 
     validateVersion(version);
     validateArgs(args);
@@ -153,6 +154,10 @@ export async function run(): Promise<number> {
 
     console.log(`Toggly CLI ${version}: running`);
     const runCode = runPython(python, scriptPath, 'run', env);
+    if (runCode === 3) {
+      tl.setResult(tl.TaskResult.Failed, 'Change pending approval. See the CLI output for the change ID and verify the result before continuing.');
+      return runCode;
+    }
     if (runCode !== 0) {
       tl.setResult(tl.TaskResult.Failed, `toggly_action.py run exited with code ${runCode}`);
       return runCode;
