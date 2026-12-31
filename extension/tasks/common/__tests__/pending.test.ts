@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import * as tl from 'azure-pipelines-task-lib/task';
 import { endpointAuthority, endpointUrl, getInput, getAuthParameter } from '../task-inputs';
@@ -301,10 +302,13 @@ it('preserves a successful definition update when the caller cannot read back th
   await expect(new TogglyApiClient(config).updateFeature('shop', 'flag', {})).resolves.toBeUndefined();
 });
 
-it.each<Record<string, string>>([
-  { username: 'app-a', password: 'secret-a' },
-  { clientId: 'app-a', clientSecret: 'secret-a' }
-])('uses the whole service connection to avoid debug output of credentials %#', async parameters => {
+it.each([
+  ['username', 'password'],
+  ['clientId', 'clientSecret']
+])('uses the whole service connection to avoid debug output of credentials %#', async (idField, secretField) => {
+  const clientId = randomUUID();
+  const clientSecret = randomUUID();
+  const parameters = { [idField]: clientId, [secretField]: clientSecret };
   jest.mocked(tl.getEndpointAuthorization).mockReturnValue({ scheme: 'Basic', parameters });
   jest.mocked(getAuthParameter).mockImplementation(() => {
     throw new Error('Would print credential to task debug stream');
@@ -312,8 +316,9 @@ it.each<Record<string, string>>([
   replies.push(fixture.applied);
   await run();
   expect(tl.setResult).toHaveBeenCalledWith(tl.TaskResult.Succeeded, expect.any(String));
-  expect(requests[0].data).toContain('client_id=app-a');
-  expect(requests[0].data).toContain('client_secret=secret-a');
+  const form = new URLSearchParams(requests[0].data);
+  expect(form.get('client_id') === clientId).toBe(true);
+  expect(form.get('client_secret') === clientSecret).toBe(true);
 });
 
 it('does not reveal malformed credential data from task library exceptions', async () => {
